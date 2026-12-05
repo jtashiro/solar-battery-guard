@@ -111,11 +111,14 @@ views:
               - type: markdown
                 title: Bluetooth Connection
                 content: >
-                  **Renogy**: {{ state_attr('sensor.renogy_controller_renogy_device_id', 'rssi') }} dBm ·
-                  {{ relative_time(state_attr('sensor.renogy_controller_renogy_device_id', 'last_updated') | as_datetime) }} ago ·
-                  Source: {{ state_attr('sensor.renogy_controller_renogy_device_id', 'data_source') }}
+                  {# Adapter name comes from pyscript/battery_ble_source.py #}
 
-                  **BM2**: {{ states('sensor.bm2_battery_monitor_9598_signal_strength') }} dBm ·
+                  **Renogy** ({{ states('sensor.battery_ble_source_renogy').split('(')[-1] | replace(')', '') }}):
+                  {{ state_attr('sensor.renogy_controller_renogy_device_id', 'rssi') }} dBm ·
+                  {{ relative_time(state_attr('sensor.renogy_controller_renogy_device_id', 'last_updated') | as_datetime) }} ago
+
+                  **BM2** ({{ states('sensor.battery_ble_source_bm2').split('(')[-1] | replace(')', '') }}):
+                  {{ states('sensor.bm2_battery_monitor_9598_signal_strength') }} dBm ·
                   {{ relative_time(states.sensor.bm2_battery_monitor_9598_signal_strength.last_changed) }} ago
               - type: conditional
                 conditions:
@@ -552,3 +555,123 @@ views:
         entities:
           - sensor.ryzen901_bluetooth_rssi_bm2_signal_on_ub500
           - sensor.ryzen901_bluetooth_rssi_bm2_signal_on_motherboard
+
+  # Mirrors the status page on the Bluetooth proxy's own screen
+  # (esphome/solar_battery_proxy.yaml). The proxy took over the old Monitor
+  # board, so HA kept "solar_battery_monitor" in its WiFi and backlight ids.
+  - title: BT Proxy
+    path: bt-proxy
+    icon: mdi:bluetooth-connect
+    cards:
+      - type: markdown
+        title: Solar Battery Proxy
+        content: >
+          {% set ip = 'sensor.si_master_bedroom_solar_battery_proxy_ip_address' %}
+          {% set up = states('sensor.si_master_bedroom_solar_battery_proxy_uptime') | int(-1) %}
+
+          **ESPHome:** {{ device_attr(ip, 'sw_version') }}
+
+          **IP address:** {{ states(ip) }}
+
+          **Uptime:** {% if up < 0 %}offline{% else %}{{ up // 86400 }}d {{ up % 86400 // 3600 }}h {{ up % 3600 // 60 }}m{% endif %}
+
+      - type: entities
+        title: Proxy status
+        entities:
+          - entity: sensor.si_master_bedroom_solar_battery_proxy_bm2_signal
+            name: BM2 signal
+            secondary_info: last-updated
+          - entity: sensor.si_master_bedroom_solar_battery_proxy_renogy_signal
+            name: Renogy signal
+            secondary_info: last-updated
+          - entity: sensor.solar_battery_monitor_wifi_signal
+            name: WiFi signal
+          - entity: sensor.si_master_bedroom_solar_battery_proxy_ble_advertisements
+            name: BLE advertisements since boot
+          - entity: sensor.si_master_bedroom_solar_battery_proxy_heap_free
+            name: Heap free
+          - entity: sensor.si_master_bedroom_solar_battery_proxy_heap_largest_block
+            name: Heap largest block
+          - entity: light.solar_battery_monitor_backlight
+            name: Screen backlight
+
+      # The signal sensors only show the board hears the devices. These show
+      # whether their data is actually reaching Home Assistant.
+      - type: entities
+        title: Data arriving in Home Assistant
+        entities:
+          - entity: sensor.si_mining_shed_bm2_battery_monitor_9598_voltage
+            name: BM2 voltage
+            secondary_info: last-updated
+          - entity: sensor.renogy_controller_renogy_battery_voltage
+            name: Renogy voltage
+            secondary_info: last-updated
+
+      - type: markdown
+        title: Reading the charts (higher is better)
+        content: |
+          **Signal strength (dBm)** - closer to zero is better: -60 beats -80.
+
+          | Reading | Quality |
+          |:--|:--|
+          | -30 to -60 | Excellent |
+          | -60 to -70 | Good |
+          | -70 to -80 | Fair, usually works |
+          | -80 to -90 | Weak, expect missed readings or failed connections |
+          | Below -90 | Barely usable |
+
+          BM2 and Renogy are Bluetooth; WiFi is the router's signal at the proxy, so don't compare it directly with the other two. A few dB of wiggle is normal. A BM2 or Renogy gap means the proxy hasn't heard that device for over 2 minutes.
+
+          **BLE advertisements** - a running count of all Bluetooth broadcasts heard. A steady climb means scanning works, a flat line means it stopped, a drop to zero means the board restarted. The total itself doesn't matter.
+
+          **Heap** - the board's spare memory in bytes: *free* is the total, *largest block* the biggest single piece. Flat is healthy. A steady decline suggests a leak; a shrinking largest block while free holds suggests fragmentation.
+
+          None of these shows that data reaches Home Assistant - check the update times under "Data arriving in Home Assistant".
+
+      - type: vertical-stack
+        cards:
+          - type: history-graph
+            title: Signal strength at the proxy (24 h)
+            hours_to_show: 24
+            entities: &proxy_signal_entities
+              - entity: sensor.si_master_bedroom_solar_battery_proxy_bm2_signal
+                name: BM2
+              - entity: sensor.si_master_bedroom_solar_battery_proxy_renogy_signal
+                name: Renogy
+              - entity: sensor.solar_battery_monitor_wifi_signal
+                name: WiFi
+          - type: markdown
+            content: "<small>Higher is better (closer to 0). Above -70 good · -70 to -80 fair · below -80 weak. Gap = not heard.</small>"
+
+      - type: vertical-stack
+        cards:
+          - type: history-graph
+            title: Signal strength at the proxy (7 days)
+            hours_to_show: 168
+            entities: *proxy_signal_entities
+          - type: markdown
+            content: "<small>Higher is better (closer to 0). Above -70 good · -70 to -80 fair · below -80 weak. Gap = not heard.</small>"
+
+      - type: vertical-stack
+        cards:
+          - type: history-graph
+            title: BLE advertisements since boot (24 h, flat line = scanning stopped)
+            hours_to_show: 24
+            entities:
+              - entity: sensor.si_master_bedroom_solar_battery_proxy_ble_advertisements
+                name: Advertisements
+          - type: markdown
+            content: "<small>Steady climb = scanning. Flat = stopped. Drop to 0 = board restarted.</small>"
+
+      - type: vertical-stack
+        cards:
+          - type: history-graph
+            title: Proxy heap (24 h)
+            hours_to_show: 24
+            entities:
+              - entity: sensor.si_master_bedroom_solar_battery_proxy_heap_free
+                name: Free
+              - entity: sensor.si_master_bedroom_solar_battery_proxy_heap_largest_block
+                name: Largest block
+          - type: markdown
+            content: "<small>Higher and flat is healthy. A steady decline suggests a memory problem.</small>"
