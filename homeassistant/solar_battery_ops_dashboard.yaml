@@ -76,7 +76,7 @@ views:
                 min: 0
                 max: 100
               - type: gauge
-                entity: sensor.si_mining_shed_bm2_battery_monitor_9598_percent
+                entity: sensor.bm2_percent_display
                 name: BM2 %
                 min: 0
                 max: 100
@@ -317,7 +317,7 @@ views:
               - type: entities
                 title: Voltages
                 entities:
-                  - entity: sensor.si_mining_shed_bm2_battery_monitor_9598_voltage
+                  - entity: sensor.bm2_voltage_display
                     name: BM2 voltage
                   - entity: sensor.solar_battery_guard_battery_voltage
                     name: Shunt voltage
@@ -354,7 +354,13 @@ views:
       - type: entities
         title: AC Charger Thresholds
         entities:
+          - entity: select.si_mining_shed_solar_battery_guard_charger_voltage_source
+            name: Charger voltage source
           - select.solar_battery_guard_charger_mode
+          - entity: sensor.si_mining_shed_solar_battery_guard_renogy_battery_voltage
+            name: Renogy voltage
+          - entity: sensor.bm2_voltage_display
+            name: BM2 voltage
           - switch.charger_and_fan_socket_2
           - entity: number.si_mining_shed_solar_battery_guard_charger_turn_on_voltage
             name: Turn-on voltage
@@ -460,6 +466,28 @@ views:
         entities:
           - switch.renogy_controller_renogy_dc_load
 
+      - type: history-graph
+        title: Renogy Bluetooth signal by adapter (24 h)
+        hours_to_show: 24
+        entities:
+          - entity: sensor.ryzen901_bluetooth_rssi_renogy_signal_on_ub500
+            name: UB500 (USB ext.)
+          - entity: sensor.ryzen901_bluetooth_rssi_renogy_signal_on_motherboard
+            name: Motherboard
+
+      - type: statistics-graph
+        title: Renogy Bluetooth signal by adapter (7 days, hourly mean / min / max)
+        chart_type: line
+        period: hour
+        days_to_show: 7
+        stat_types:
+          - min
+          - mean
+          - max
+        entities:
+          - sensor.ryzen901_bluetooth_rssi_renogy_signal_on_ub500
+          - sensor.ryzen901_bluetooth_rssi_renogy_signal_on_motherboard
+
   - title: BM2
     path: bm2
     icon: mdi:car-battery
@@ -476,3 +504,51 @@ views:
           # row shows "Entity not available".
           - entity: sensor.si_mining_shed_bm2_battery_monitor_9598_status
             name: Status (unconfirmed entity id)
+
+      - type: history-graph
+        title: BM2 Bluetooth signal (24 h)
+        hours_to_show: 24
+        entities:
+          - entity: sensor.bm2_battery_monitor_9598_signal_strength
+            name: BM2 signal (dBm)
+
+      - type: statistics-graph
+        title: BM2 Bluetooth signal (7 days, hourly min / mean / max)
+        chart_type: line
+        period: hour
+        days_to_show: 7
+        stat_types:
+          - min
+          - mean
+          - max
+        entities:
+          - sensor.bm2_battery_monitor_9598_signal_strength
+
+      - type: history-graph
+        title: BM2 voltage (24 h)
+        hours_to_show: 24
+        entities:
+          - entity: sensor.si_mining_shed_bm2_battery_monitor_9598_voltage
+            name: BM2 voltage
+
+      - type: history-graph
+        title: BM2 Bluetooth signal by adapter (24 h)
+        hours_to_show: 24
+        entities:
+          - entity: sensor.ryzen901_bluetooth_rssi_bm2_signal_on_ub500
+            name: UB500 (USB ext.)
+          - entity: sensor.ryzen901_bluetooth_rssi_bm2_signal_on_motherboard
+            name: Motherboard
+
+      - type: statistics-graph
+        title: BM2 Bluetooth signal by adapter (7 days, hourly mean / min / max)
+        chart_type: line
+        period: hour
+        days_to_show: 7
+        stat_types:
+          - min
+          - mean
+          - max
+        entities:
+          - sensor.ryzen901_bluetooth_rssi_bm2_signal_on_ub500
+          - sensor.ryzen901_bluetooth_rssi_bm2_signal_on_motherboard

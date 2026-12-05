@@ -109,6 +109,28 @@ template:
           {% set bm2_down = states('sensor.si_mining_shed_bm2_battery_monitor_9598_voltage') in ['unavailable', 'unknown'] %}
           {{ not (shunt_down and bm2_down) }}
 
+  # Text-only display twin of the BM2 voltage the charger uses: shows
+  # "BM2 offline" instead of unavailable/unknown. Display only - the
+  # charger logic still reads the real sensor.
+  - sensor:
+      - name: "BM2 Voltage Display"
+        unique_id: solar_battery_guard_bm2_voltage_display
+        icon: mdi:battery-bluetooth-variant
+        state: >
+          {% set v = states('sensor.si_mining_shed_solar_battery_guard_bm2_battery_voltage') %}
+          {{ 'BM2 offline' if v in ['unavailable', 'unknown', 'none', ''] else (v | float(0) | round(2) ~ ' V') }}
+
+      # Gauge twin: BM2 % as a number, 0 while the BM2 is offline (gauges
+      # can't show text). Display only - nothing else should read this.
+      - name: "BM2 Percent Display"
+        unique_id: solar_battery_guard_bm2_percent_display
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:battery-bluetooth-variant
+        state: >
+          {% set v = states('sensor.si_mining_shed_bm2_battery_monitor_9598_percent') %}
+          {{ 0 if v in ['unavailable', 'unknown', 'none', ''] else (v | float(0) | round(0) | int) }}
+
   - trigger:
       - platform: time_pattern
         minutes: "/1"
