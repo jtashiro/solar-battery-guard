@@ -1,4 +1,4 @@
-# Dedicated Bluetooth proxy for the shed battery bank (BM2 + Renogy). Does nothing else.
+# Dedicated Bluetooth proxy for the shed battery bank (BM2 + Renogy), with a small status page on the CYD screen.
 # Flash a bare ESP32 (ideally PSRAM: ESP32-S3 or WROVER) and mount it near the batteries.
 # Reuses the existing secrets.yaml keys of the Solar Battery Monitor it replaces (wifi_ssid, wifi_password, ap_password,
 # monitor_api_encryption_key, monitor_ota_password), so Wi-Fi, the API key and the OTA password stay the same.
@@ -6,6 +6,8 @@
 substitutions:
   name: solar-battery-proxy
   friendly_name: "Solar Battery Proxy"
+  bm2_mac: "0x50547B809598"
+  renogy_mac: "0xC4D36A6918CB"
 
 esphome:
   name: ${name}
@@ -46,18 +48,201 @@ esp32_ble_tracker:
     active: true             # the BM2 and the Renogy need active scans to answer
     interval: 320ms          # default; with window = interval the radio listens all the time
     window: 300ms            # keep slightly below interval so Wi-Fi still gets airtime
+  on_ble_advertise:          # counted on the board, so the screen shows BLE works even with no API client
+    then:
+      - lambda: |-
+          id(adv_total) += 1;
+          if (x.address_uint64() == ${bm2_mac}ULL) {
+            id(bm2_rssi) = x.get_rssi();
+            id(bm2_seen_ms) = millis();
+          } else if (x.address_uint64() == ${renogy_mac}ULL) {
+            id(renogy_rssi) = x.get_rssi();
+            id(renogy_seen_ms) = millis();
+          }
 
 bluetooth_proxy:
   active: true               # lets HA connect through the proxy (BM2 / Renogy integrations need this)
   connection_slots: 3        # BM2 + Renogy + one spare; default is 3
 
 sensor:
+  - platform: debug
+    free:
+      name: "Heap Free"
+      id: heap_free
+    block:
+      name: "Heap Largest Block"
+      id: heap_block
+  - platform: uptime
+    name: "Uptime"
   - platform: wifi_signal
+    id: wifi_rssi
     name: "WiFi Signal"
     update_interval: 60s
     entity_category: diagnostic
+  - platform: template
+    name: "BLE Advertisements"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: "return id(adv_total);"
+  - platform: template
+    name: "BM2 Signal"
+    unit_of_measurement: dBm
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: "if (id(bm2_seen_ms) == 0 || millis() - id(bm2_seen_ms) > 120000) return NAN; return id(bm2_rssi);"
+  - platform: template
+    name: "Renogy Signal"
+    unit_of_measurement: dBm
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: "if (id(renogy_seen_ms) == 0 || millis() - id(renogy_seen_ms) > 120000) return NAN; return id(renogy_rssi);"
 
 text_sensor:
   - platform: wifi_info
     ip_address:
       name: "IP Address"
+
+# ---------------------------------------------------------------------------
+# Status page on the CYD's 320x240 ILI9341. This board has no PSRAM and the BLE
+# stack needs the heap, so the display draws through a 12.5% 8-bit buffer
+# (~10 KB) instead of a full framebuffer.
+# ---------------------------------------------------------------------------
+debug:
+  update_interval: 10s
+
+time:
+  - platform: sntp           # independent of Home Assistant
+    id: sntp_clock
+
+globals:
+  - id: adv_total
+    type: uint32_t
+    initial_value: "0"
+  - id: bm2_rssi
+    type: int
+    initial_value: "0"
+  - id: bm2_seen_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: renogy_rssi
+    type: int
+    initial_value: "0"
+  - id: renogy_seen_ms
+    type: uint32_t
+    initial_value: "0"
+
+spi:
+  clk_pin: GPIO14
+  mosi_pin: GPIO13
+
+output:
+  - platform: ledc
+    pin: GPIO21
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: "Backlight"
+    restore_mode: ALWAYS_ON
+
+font:
+  - file: "gfonts://Roboto@700"
+    id: font_title
+    size: 22
+  - file: "gfonts://Roboto"
+    id: font_body
+    size: 16
+
+display:
+  - platform: mipi_spi
+    model: ILI9341
+    cs_pin: GPIO15
+    dc_pin: GPIO2
+    reset_pin: GPIO4
+    dimensions:
+      width: 320
+      height: 240
+    transform:
+      swap_xy: true
+      mirror_x: false
+      mirror_y: false
+    color_order: bgr
+    invert_colors: false
+    color_depth: 8
+    buffer_size: 12.5%
+    update_interval: 2s
+    lambda: |-
+      const Color white(255, 255, 255), grey(150, 150, 150), green(46, 204, 113), red(231, 76, 60), teal(63, 207, 168);
+      it.fill(Color::BLACK);
+      int y = 4;
+      it.print(8, y, id(font_title), teal, "${friendly_name}");
+      y += 28;
+      it.printf(8, y, id(font_body), grey, "${name}  -  ESPHome " ESPHOME_VERSION);
+      y += 22;
+      it.horizontal_line(0, y, 320, grey);
+      y += 6;
+
+      auto row = [&](const char *label, Color c, const char *value) {
+        it.print(8, y, id(font_body), grey, label);
+        it.print(92, y, id(font_body), c, value);
+        y += 19;
+      };
+      char buf[64];
+
+      auto now = id(sntp_clock).now();
+      if (now.is_valid())
+        now.strftime(buf, sizeof(buf), "%a %Y-%m-%d  %H:%M:%S");
+      else
+        snprintf(buf, sizeof(buf), "waiting for time sync");
+      row("Time", white, buf);
+
+      bool online = wifi::global_wifi_component->is_connected();
+      char ip[network::IP_ADDRESS_BUFFER_SIZE] = "not connected";
+      if (online) {
+        for (auto &addr : wifi::global_wifi_component->get_ip_addresses()) {
+          if (addr.is_set()) {
+            addr.str_to(ip);
+            break;
+          }
+        }
+      }
+      row("IP", online ? white : red, ip);
+
+      if (online && id(wifi_rssi).has_state())
+        snprintf(buf, sizeof(buf), "%.0f dBm", id(wifi_rssi).state);
+      else
+        snprintf(buf, sizeof(buf), "--");
+      row("Wi-Fi", white, buf);
+
+      bool subscribed = bluetooth_proxy::global_bluetooth_proxy->get_api_connection() != nullptr;
+      row("BT client", subscribed ? green : red, subscribed ? "subscribed" : "none");
+
+      snprintf(buf, sizeof(buf), "%u", (unsigned) id(adv_total));
+      row("BLE ads", id(adv_total) > 0 ? green : red, buf);
+
+      auto device = [&](const char *label, uint32_t seen, int rssi) {
+        if (seen == 0) {
+          row(label, red, "not heard yet");
+          return;
+        }
+        unsigned age = (millis() - seen) / 1000;
+        snprintf(buf, sizeof(buf), "%d dBm, %u s ago", rssi, age);
+        row(label, age < 120 ? green : red, buf);
+      };
+      device("BM2", id(bm2_seen_ms), id(bm2_rssi));
+      device("Renogy", id(renogy_seen_ms), id(renogy_rssi));
+
+      if (id(heap_free).has_state() && id(heap_block).has_state())
+        snprintf(buf, sizeof(buf), "%.0f KB free, %.0f KB block", id(heap_free).state / 1024, id(heap_block).state / 1024);
+      else
+        snprintf(buf, sizeof(buf), "--");
+      row("Heap", white, buf);
+
+      uint32_t up = millis() / 1000;
+      snprintf(buf, sizeof(buf), "%ud %02u:%02u:%02u", (unsigned) (up / 86400), (unsigned) (up / 3600 % 24),
+               (unsigned) (up / 60 % 60), (unsigned) (up % 60));
+      row("Uptime", white, buf);
