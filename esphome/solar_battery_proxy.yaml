@@ -1,0 +1,63 @@
+# Dedicated Bluetooth proxy for the shed battery bank (BM2 + Renogy). Does nothing else.
+# Flash a bare ESP32 (ideally PSRAM: ESP32-S3 or WROVER) and mount it near the batteries.
+# Reuses the existing secrets.yaml keys of the Solar Battery Monitor it replaces (wifi_ssid, wifi_password, ap_password,
+# monitor_api_encryption_key, monitor_ota_password), so Wi-Fi, the API key and the OTA password stay the same.
+# Replaces solar_battery_monitor.yaml on the same ESP32 (192.168.1.89): flash it over the air, then move the board to the shed.
+substitutions:
+  name: solar-battery-proxy
+  friendly_name: "Solar Battery Proxy"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  comment: "Bluetooth proxy near the battery bank (BM2 50:54:7B:80:95:98, Renogy C4:D3:6A:69:18:CB)"
+
+esp32:
+  board: esp32dev            # this board is the CYD (no PSRAM); ESP32-S3: board: esp32-s3-devkitc-1 + the psram block
+  framework:
+    type: esp-idf            # recommended by ESPHome for bluetooth_proxy
+
+# psram:                      # uncomment on boards that have it
+#   mode: octal               # (quad on WROVER) - frees internal heap for the BLE stack
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none      # required for reliable BLE + Wi-Fi coexistence
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: !secret ap_password
+
+captive_portal:
+
+api:
+  encryption:
+    key: !secret monitor_api_encryption_key
+
+ota:
+  platform: esphome
+  password: !secret monitor_ota_password
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: true             # the BM2 and the Renogy need active scans to answer
+    interval: 320ms          # default; with window = interval the radio listens all the time
+    window: 300ms            # keep slightly below interval so Wi-Fi still gets airtime
+
+bluetooth_proxy:
+  active: true               # lets HA connect through the proxy (BM2 / Renogy integrations need this)
+  connection_slots: 3        # BM2 + Renogy + one spare; default is 3
+
+sensor:
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    update_interval: 60s
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
